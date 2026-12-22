@@ -1,4 +1,3 @@
-﻿
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import {
   Link,
@@ -27,7 +26,7 @@ type CheckoutDeliveryLocation = {
 };
 
 const money = (value: number) =>
-  `ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â±${value.toLocaleString("en-PH")}`;
+  `\u20B1${value.toLocaleString("en-PH")}`;
 
 const date = (value: string) =>
   new Intl.DateTimeFormat("en-PH", {
@@ -385,7 +384,7 @@ export function ProductPage() {
 
         <div className="detail-copy">
           <span className="eyebrow">
-            {product.category} Ãƒâ€šÃ‚Â· {product.sku}
+            {product.category} {"\u00B7"} {product.sku}
           </span>
           <h1>{product.name}</h1>
 
@@ -923,7 +922,7 @@ export function CheckoutPage() {
           {cart.map((line) => (
             <p key={line.product.id}>
               <span>
-                {line.quantity}ÃƒÆ’Ã¢â‚¬â€ {line.product.name}
+                {line.quantity} {"\u00D7"} {line.product.name}
               </span>
               <b>{money(line.product.price * line.quantity)}</b>
             </p>
@@ -1040,7 +1039,7 @@ export function OrderHistoryPage() {
               <ul>
                 {order.lines.map((line) => (
                   <li key={line.sku}>
-                    {line.quantity} ÃƒÆ’Ã¢â‚¬â€ {line.name}
+                    {line.quantity} {"\u00D7"} {line.name}
                     <span>{money(line.quantity * line.unitPrice)}</span>
                   </li>
                 ))}
@@ -1086,7 +1085,7 @@ export function ReceiptPage() {
             <span className="receipt-logo">GFH</span>
             <div>
               <h1>GFH Home Appliances</h1>
-              <p>Official Store Ãƒâ€šÃ‚Â· Sales Receipt</p>
+              <p>Official Store {"\u00B7"} Sales Receipt</p>
             </div>
           </div>
 
@@ -1489,7 +1488,7 @@ export function ForgotPage() {
   return (
     <AuthShell
       title="Reset your password"
-      subtitle="WeÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ll send reset instructions if the address matches an account."
+      subtitle="We'll send reset instructions if the address matches an account."
     >
       {sent ? (
         <div className="reset-sent">
