@@ -1,3 +1,4 @@
+
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -6,15 +7,15 @@ import path from "node:path";
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
 
-  // Read the Vercel environment variable first,
-  // then fall back to the local .env configuration.
+  // Read Vercel environment variables first,
+  // then fall back to local .env configuration.
   const portalSetting =
     process.env.VITE_PORTAL ?? env.VITE_PORTAL;
 
   const portal = portalSetting === "admin" ? "admin" : "staff";
 
   // Separate Vercel projects use the root of their own domain.
-  // Unified hosting keeps the /admin/ and /staff/ paths.
+  // Unified Fly.io hosting uses /admin/ and /staff/.
   const isVercel = process.env.VERCEL === "1";
 
   const base = isVercel
@@ -22,6 +23,9 @@ export default defineConfig(({ mode }) => {
     : portal === "admin"
       ? "/admin/"
       : "/staff/";
+
+  const portalBase =
+    base === "/" ? "/" : base.replace(/\/$/, "");
 
   return {
     base,
@@ -45,9 +49,7 @@ export default defineConfig(({ mode }) => {
 
     define: {
       "import.meta.env.VITE_PORTAL": JSON.stringify(portal),
-      "import.meta.env.VITE_PORTAL_BASE": JSON.stringify(
-        base.replace(/\/$/, "")
-      ),
+      "import.meta.env.VITE_PORTAL_BASE": JSON.stringify(portalBase),
     },
 
     build: {
