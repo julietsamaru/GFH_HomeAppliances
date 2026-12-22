@@ -17,7 +17,7 @@ import { useSalesStore } from "./sales-store";
 // ─── Constants & derived values (selector layer) ─────────────────────────
 
 const TYPES: CustomerType[] = ["Retail Buyer", "Dealer", "Distributor", "Direct Consumer"];
-const SEGMENTS: Segment[] = ["VIP", "High Value", "Standard", "New", "At Risk"];
+const SEGMENTS: Segment[] = ["High Value", "Standard", "New", "At Risk"];
 const SR_STATUSES: SRStatus[] = ["Open", "In Progress", "Resolved"];
 
 // Sellable catalogue comes straight from the Products module — one source of truth.
