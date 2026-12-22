@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import { color, font } from "./design-system/tokens";
 import { formatNumber } from "./design-system/format";
 import { Card, PageHeader, Badge } from "./design-system/primitives";
@@ -162,13 +162,13 @@ export default function StaffDashboard({
         />
         <Metric
           label="Available Products"
-          value={loading ? "�" : formatNumber(activeProducts.length)}
+          value={loading ? "ï¿½" : formatNumber(activeProducts.length)}
           description="Active product listings"
           accent="#23865B"
         />
         <Metric
           label="Low Stock Items"
-          value={loading ? "�" : formatNumber(lowStock.length + outOfStock.length)}
+          value={loading ? "ï¿½" : formatNumber(lowStock.length + outOfStock.length)}
           description="Products needing stock attention"
           accent="#C94B4B"
         />
@@ -206,7 +206,7 @@ export default function StaffDashboard({
               background: "transparent",
               border: `1px solid ${color.gfa200}`,
               borderRadius: 7,
-              color: color.gfa700,
+              color: color.gfa800,
               padding: "9px 13px",
               fontFamily: font.sans,
               fontSize: 12,
@@ -229,7 +229,7 @@ export default function StaffDashboard({
           ) : (
             <>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "11px 0", borderBottom: `1px solid ${color.gfa100}` }}>
-                <span style={{ fontFamily: font.sans, fontSize: 13, color: color.gfa800 }}>Low stock (1�10)</span>
+                <span style={{ fontFamily: font.sans, fontSize: 13, color: color.gfa800 }}>Low stock (1ï¿½10)</span>
                 <Badge label={String(lowStock.length)} tone="amber" />
               </div>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "11px 0" }}>
@@ -271,7 +271,7 @@ export default function StaffDashboard({
                   {order.orderNumber}
                 </div>
                 <div style={{ fontFamily: font.sans, fontSize: 11, color: color.gfa300 }}>
-                  {order.customerName} � {order.date}
+                  {order.customerName} ï¿½ {order.date}
                 </div>
               </div>
               <Badge
@@ -291,3 +291,4 @@ export default function StaffDashboard({
     </div>
   );
 }
+

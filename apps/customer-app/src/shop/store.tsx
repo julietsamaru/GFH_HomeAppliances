@@ -27,6 +27,7 @@ type OrderDetails = {
   address: string;
   phone: string;
   paymentMethod?: "Cash on Delivery" | "Cash on Pickup";
+  deliveryLocationId?: number | null;
 };
 
 type Store = {
@@ -220,6 +221,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           status,
           payment_method,
           shipping_address,
+          delivery_location_id,
+          delivery_location_name,
+          delivery_location_code,
+          delivery_fee,
           created_at,
           order_items (
             product_id,
@@ -238,29 +243,42 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const mapped: OnlineOrder[] = (data ?? []).map((order) => ({
-        id: String(order.id),
-        orderNumber: order.order_number,
-        customerName: customer.name,
-        customerEmail: customer.email,
-        phone: customer.phone,
-        address: order.shipping_address ?? "",
-        paymentMethod: order.payment_method ?? "Cash on Delivery",
-        lines: (order.order_items ?? []).map((item) => ({
-          productId: Number(item.product_id),
-          sku: item.sku ?? "",
-          name: item.product_name ?? "",
-          quantity: Number(item.quantity),
-          unitPrice: Number(item.unit_price),
-        })),
-        total: (order.order_items ?? []).reduce(
+      const mapped: OnlineOrder[] = (data ?? []).map((order) => {
+        const subtotal = (order.order_items ?? []).reduce(
           (sum, item) =>
             sum + Number(item.unit_price) * Number(item.quantity),
           0
-        ),
-        status: mapOrderStatus(order.status),
-        createdAt: order.created_at,
-      }));
+        );
+        const deliveryFee = Number(order.delivery_fee ?? 0);
+
+        return {
+          id: String(order.id),
+          orderNumber: order.order_number,
+          customerName: customer.name,
+          customerEmail: customer.email,
+          phone: customer.phone,
+          address: order.shipping_address ?? "",
+          paymentMethod: order.payment_method ?? "Cash on Delivery",
+          lines: (order.order_items ?? []).map((item) => ({
+            productId: Number(item.product_id),
+            sku: item.sku ?? "",
+            name: item.product_name ?? "",
+            quantity: Number(item.quantity),
+            unitPrice: Number(item.unit_price),
+          })),
+          subtotal,
+          deliveryFee,
+          deliveryLocationId:
+            order.delivery_location_id == null
+              ? null
+              : Number(order.delivery_location_id),
+          deliveryLocationName: order.delivery_location_name ?? "",
+          deliveryLocationCode: order.delivery_location_code ?? "",
+          total: subtotal + deliveryFee,
+          status: mapOrderStatus(order.status),
+          createdAt: order.created_at,
+        };
+      });
 
       setOrders(mapped);
     }
@@ -456,6 +474,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       })),
       p_payment_method: details.paymentMethod ?? "Cash on Delivery",
       p_shipping_address: details.address.trim(),
+      p_delivery_location_id: details.deliveryLocationId ?? null,
     });
 
     if (error) throw new Error(error.message);
@@ -465,6 +484,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       order_id?: number;
       order_number?: string;
       total?: number;
+      subtotal?: number;
+      delivery_fee?: number;
+      delivery_location_id?: number | null;
+      delivery_location_name?: string | null;
+      delivery_location_code?: string | null;
       message?: string;
     };
 
@@ -487,6 +511,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         quantity,
         unitPrice: product.price,
       })),
+      subtotal: Number(result.subtotal ?? 0),
+      deliveryFee: Number(result.delivery_fee ?? 0),
+      deliveryLocationId: result.delivery_location_id ?? null,
+      deliveryLocationName: result.delivery_location_name ?? undefined,
+      deliveryLocationCode: result.delivery_location_code ?? undefined,
       total: Number(result.total ?? 0),
       status: "Order placed",
       createdAt: new Date().toISOString(),
@@ -548,3 +577,4 @@ export function useStore() {
 
   return value;
 }
+

@@ -10,6 +10,8 @@ export interface Profile {
   role: Role;
   phone: string;
   address: string;
+  isActive: boolean;
+  mustChangePassword: boolean;
 }
 
 export function isValidRole(role: unknown): role is Role {
@@ -44,6 +46,8 @@ function toProfile(row: Record<string, unknown>): Profile | null {
     role: row.role,
     phone: String(row.phone ?? ""),
     address: String(row.address ?? ""),
+    isActive: row.is_active === true,
+    mustChangePassword: row.must_change_password === true,
   };
 }
 
@@ -93,7 +97,53 @@ export async function signInWithPassword(
     };
   }
 
+  if (!profile.isActive) {
+    await supabase.auth.signOut();
+
+    return {
+      profile: null,
+      error: "Your account is inactive. Please contact the administrator.",
+    };
+  }
+
   return { profile, error: "" };
+}
+
+export async function completePasswordChange(
+  newPassword: string,
+): Promise<string> {
+  const { data: sessionData, error: sessionError } =
+    await supabase.auth.getSession();
+
+  if (sessionError || !sessionData.session) {
+    return "Your session has expired. Please sign in again.";
+  }
+
+  const { data, error } = await supabase.functions.invoke(
+    "admin-manage-staff",
+    {
+      body: {
+        action: "complete_password_change",
+        newPassword,
+      },
+    },
+  );
+
+  if (error) {
+    return "Unable to update your password. Please try again.";
+  }
+
+  if (!data?.success) {
+    return data?.error || "Password change could not be completed.";
+  }
+
+  const profile = await loadProfile(sessionData.session.user.id);
+
+  if (!profile || !profile.isActive || profile.mustChangePassword) {
+    return "Your password was updated, but account verification is incomplete. Please contact the administrator.";
+  }
+
+  return "";
 }
 
 export async function signUpCustomer(input: {

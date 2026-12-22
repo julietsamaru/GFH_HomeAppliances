@@ -1,5 +1,5 @@
-
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+﻿
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import {
   Link,
   NavLink,
@@ -10,11 +10,24 @@ import {
   useParams,
 } from "react-router";
 import { useStore } from "./store";
+import { supabase } from "../lib/supabase";
 import type { ShopProduct } from "./products";
 import { ProductVisual } from "./ProductVisual";
 
+type CheckoutDeliveryLocation = {
+  id: number;
+  parent_id: number | null;
+  location_level: "province" | "city_municipality" | "barangay";
+  admin_type: string;
+  name: string;
+  psgc_code: string;
+  is_active: boolean;
+  delivery_enabled: boolean;
+  delivery_fee: number | null;
+};
+
 const money = (value: number) =>
-  `₱${value.toLocaleString("en-PH")}`;
+  `ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â±${value.toLocaleString("en-PH")}`;
 
 const date = (value: string) =>
   new Intl.DateTimeFormat("en-PH", {
@@ -372,7 +385,7 @@ export function ProductPage() {
 
         <div className="detail-copy">
           <span className="eyebrow">
-            {product.category} · {product.sku}
+            {product.category} Ãƒâ€šÃ‚Â· {product.sku}
           </span>
           <h1>{product.name}</h1>
 
@@ -564,6 +577,95 @@ export function CheckoutPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const [locations, setLocations] = useState<CheckoutDeliveryLocation[]>([]);
+  const [locationsLoading, setLocationsLoading] = useState(true);
+  const [locationsError, setLocationsError] = useState("");
+  const [selectedAreaId, setSelectedAreaId] = useState("");
+  const [selectedCityId, setSelectedCityId] = useState("");
+  const [selectedBarangayId, setSelectedBarangayId] = useState("");
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadLocations() {
+      setLocationsLoading(true);
+      setLocationsError("");
+
+      const { data, error: loadError } = await supabase
+        .from("delivery_locations")
+        .select(
+          "id, parent_id, location_level, admin_type, name, psgc_code, is_active, delivery_enabled, delivery_fee"
+        )
+        .eq("is_active", true)
+        .order("sort_order")
+        .order("name");
+
+      if (!active) return;
+
+      if (loadError) {
+        setLocationsError(loadError.message);
+      } else {
+        setLocations(
+          (data ?? []).map((row) => ({
+            ...row,
+            id: Number(row.id),
+            parent_id: row.parent_id === null ? null : Number(row.parent_id),
+            delivery_fee:
+              row.delivery_fee === null ? null : Number(row.delivery_fee),
+          })) as CheckoutDeliveryLocation[]
+        );
+      }
+
+      setLocationsLoading(false);
+    }
+
+    void loadLocations();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const rootAreas = locations.filter(
+    (location) =>
+      location.parent_id === null &&
+      (location.location_level === "province" ||
+        (location.location_level === "city_municipality" &&
+          location.admin_type === "highly_urbanized_city"))
+  );
+
+  const selectedArea = rootAreas.find(
+    (location) => String(location.id) === selectedAreaId
+  );
+
+  const cityOptions = selectedArea
+    ? selectedArea.admin_type === "highly_urbanized_city"
+      ? [selectedArea]
+      : locations.filter(
+          (location) =>
+            location.location_level === "city_municipality" &&
+            location.parent_id === selectedArea.id
+        )
+    : [];
+
+  const selectedCity = cityOptions.find(
+    (location) => String(location.id) === selectedCityId
+  );
+
+  const barangayOptions = selectedCity
+    ? locations.filter(
+        (location) =>
+          location.location_level === "barangay" &&
+          location.parent_id === selectedCity.id &&
+          location.delivery_enabled &&
+          location.delivery_fee !== null
+      )
+    : [];
+
+  const selectedBarangay = barangayOptions.find(
+    (location) => String(location.id) === selectedBarangayId
+  );
+
   if (!customer) {
     return <Navigate to="/login" state={{ from: "/checkout" }} replace />;
   }
@@ -573,6 +675,44 @@ export function CheckoutPage() {
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError("");
+
+    if (paymentMethod === "Cash on Delivery") {
+      if (locationsLoading) {
+        setError("Please wait while delivery locations are loading.");
+        return;
+      }
+
+      if (locationsError) {
+        setError("Delivery locations could not be loaded. Please try again.");
+        return;
+      }
+
+      if (!selectedArea) {
+        setError("Please select your province or independent city.");
+        return;
+      }
+
+      if (!selectedCity) {
+        setError("Please select your city or municipality.");
+        return;
+      }
+
+      if (!selectedBarangay) {
+        setError("Please select an enabled delivery barangay. If none is available, choose Cash on Pickup.");
+        return;
+      }
+
+      if (!address.trim()) {
+        setError("Please enter your complete delivery address.");
+        return;
+      }
+    }
+
+    if (!phone.trim()) {
+      setError("Please enter your mobile number.");
+      return;
+    }
+
     setBusy(true);
 
     try {
@@ -580,6 +720,10 @@ export function CheckoutPage() {
         phone,
         address,
         paymentMethod,
+        deliveryLocationId:
+          paymentMethod === "Cash on Delivery"
+            ? selectedBarangay?.id ?? null
+            : null,
       });
 
       navigate(`/order/${order.orderNumber}`);
@@ -596,6 +740,13 @@ export function CheckoutPage() {
     (sum, line) => sum + line.product.price * line.quantity,
     0
   );
+
+  const deliveryFee =
+    paymentMethod === "Cash on Delivery"
+      ? selectedBarangay?.delivery_fee ?? 0
+      : 0;
+
+  const grandTotal = total + deliveryFee;
 
   return (
     <div className="page-wrap narrow">
@@ -634,6 +785,103 @@ export function CheckoutPage() {
                 placeholder="House/unit, street, barangay, city, province, postal code"
               />
             </label>
+
+            {paymentMethod === "Cash on Delivery" && (
+              <>
+                <label>
+                  Province / Independent City
+                  <select
+                    required
+                    value={selectedAreaId}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      const area = rootAreas.find(
+                        (item) => String(item.id) === value
+                      );
+                      setSelectedAreaId(value);
+                      setSelectedCityId(
+                        area?.admin_type === "highly_urbanized_city"
+                          ? String(area.id)
+                          : ""
+                      );
+                      setSelectedBarangayId("");
+                    }}
+                    disabled={locationsLoading || !!locationsError}
+                  >
+                    <option value="">Select province or city</option>
+                    {rootAreas.map((area) => (
+                      <option key={area.id} value={area.id}>
+                        {area.name}
+                        {area.admin_type === "highly_urbanized_city"
+                          ? " (Independent City)"
+                          : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {selectedArea?.admin_type !== "highly_urbanized_city" &&
+                  selectedArea && (
+                    <label>
+                      City / Municipality
+                      <select
+                        required
+                        value={selectedCityId}
+                        onChange={(event) => {
+                          setSelectedCityId(event.target.value);
+                          setSelectedBarangayId("");
+                        }}
+                      >
+                        <option value="">Select city or municipality</option>
+                        {cityOptions.map((city) => (
+                          <option key={city.id} value={city.id}>
+                            {city.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+
+                {selectedCity && (
+                  <label>
+                    Barangay (delivery area)
+                    <select
+                      required
+                      value={selectedBarangayId}
+                      onChange={(event) =>
+                        setSelectedBarangayId(event.target.value)
+                      }
+                    >
+                      <option value="">Select enabled barangay</option>
+                      {barangayOptions.map((barangay) => (
+                        <option key={barangay.id} value={barangay.id}>
+                          {barangay.name} - {money(barangay.delivery_fee ?? 0)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                {locationsLoading && <p>Loading delivery locations...</p>}
+
+                {locationsError && (
+                  <p className="form-error" role="alert">
+                    Unable to load delivery locations: {locationsError}
+                  </p>
+                )}
+
+                {!locationsLoading &&
+                  !locationsError &&
+                  selectedCity &&
+                  barangayOptions.length === 0 && (
+                    <p role="status">
+                      Delivery is not yet available in this city or
+                      municipality. Please contact the store or choose Cash
+                      on Pickup.
+                    </p>
+                  )}
+              </>
+            )}
           </fieldset>
 
           <fieldset>
@@ -675,7 +923,7 @@ export function CheckoutPage() {
           {cart.map((line) => (
             <p key={line.product.id}>
               <span>
-                {line.quantity}× {line.product.name}
+                {line.quantity}ÃƒÆ’Ã¢â‚¬â€ {line.product.name}
               </span>
               <b>{money(line.product.price * line.quantity)}</b>
             </p>
@@ -683,9 +931,26 @@ export function CheckoutPage() {
 
           <hr />
 
+          <p>
+            <span>Product subtotal</span>
+            <b>{money(total)}</b>
+          </p>
+
+          <p>
+            <span>Delivery fee</span>
+            <b>{money(deliveryFee)}</b>
+          </p>
+
+          {paymentMethod === "Cash on Delivery" && selectedBarangay && (
+            <p>
+              <span>Delivery to</span>
+              <b>{selectedBarangay.name}</b>
+            </p>
+          )}
+
           <p className="summary-total">
             <span>Total</span>
-            <b>{money(total)}</b>
+            <b>{money(grandTotal)}</b>
           </p>
 
           <Button type="submit" disabled={busy}>
@@ -775,7 +1040,7 @@ export function OrderHistoryPage() {
               <ul>
                 {order.lines.map((line) => (
                   <li key={line.sku}>
-                    {line.quantity} × {line.name}
+                    {line.quantity} ÃƒÆ’Ã¢â‚¬â€ {line.name}
                     <span>{money(line.quantity * line.unitPrice)}</span>
                   </li>
                 ))}
@@ -821,7 +1086,7 @@ export function ReceiptPage() {
             <span className="receipt-logo">GFH</span>
             <div>
               <h1>GFH Home Appliances</h1>
-              <p>Official Store · Sales Receipt</p>
+              <p>Official Store Ãƒâ€šÃ‚Â· Sales Receipt</p>
             </div>
           </div>
 
@@ -872,10 +1137,12 @@ export function ReceiptPage() {
 
         <footer>
           <div>
-            <span>Subtotal</span>
-            <strong>{money(order.total)}</strong>
+            <span>Product subtotal</span>
+            <strong>{money(order.subtotal ?? order.total)}</strong>
+            <span>Delivery location</span>
+            <strong>{order.deliveryLocationName || "Cash on Pickup / Not applicable"}</strong>
             <span>Delivery fee</span>
-            <strong>₱0</strong>
+            <strong>{money(order.deliveryFee ?? 0)}</strong>
             <span className="receipt-total">Total</span>
             <strong className="receipt-total">{money(order.total)}</strong>
           </div>
@@ -1222,7 +1489,7 @@ export function ForgotPage() {
   return (
     <AuthShell
       title="Reset your password"
-      subtitle="We’ll send reset instructions if the address matches an account."
+      subtitle="WeÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ll send reset instructions if the address matches an account."
     >
       {sent ? (
         <div className="reset-sent">
@@ -1324,3 +1591,4 @@ export function NotFoundPage() {
     />
   );
 }
+

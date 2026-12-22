@@ -1,4 +1,4 @@
-
+﻿
 import type { ReactNode } from "react";
 import { color, font, motion, radius } from "./design-system/tokens";
 import {
@@ -20,7 +20,9 @@ export type NavKey =
   | "procurement"
   | "sales"
   | "pos"
-  | "reports";
+  | "reports"
+  | "delivery"
+  | "staff";
 
 export const NAV_ITEMS: {
   key: NavKey;
@@ -31,6 +33,8 @@ export const NAV_ITEMS: {
   { key: "inventory", label: "Inventory", icon: (s) => <IconInventory size={s} /> },
   { key: "products", label: "Products", icon: (s) => <IconProducts size={s} /> },
   { key: "procurement", label: "Supplier & Procurement", icon: (s) => <IconSupplier size={s} /> },
+  { key: "delivery", label: "Delivery Management", icon: (s) => <IconInventory size={s} /> },
+  { key: "staff", label: "Staff Management", icon: (s) => <IconDashboard size={s} /> },
   { key: "sales", label: "Sales & Customers", icon: (s) => <IconSales size={s} /> },
   { key: "pos", label: "Point of Sale", icon: (s) => <IconMoney size={s} /> },
   { key: "reports", label: "Reports & Admin", icon: (s) => <IconReports size={s} /> },
@@ -61,7 +65,7 @@ export function Sidebar({
   const visibleNavItems = NAV_ITEMS.filter((item) => {
     if (isAdmin) {
       if (userRole === "Admin") return true;
-      if (userRole === "Manager") return item.key !== "reports";
+      if (userRole === "Manager") return item.key !== "reports" && item.key !== "staff";
       return false;
     }
 
@@ -322,3 +326,5 @@ export function Sidebar({
     </aside>
   );
 }
+
+

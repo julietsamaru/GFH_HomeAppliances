@@ -2,6 +2,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Product } from "./data/products";
 import { fetchProducts } from "./data/productsApi";
+import {
+  fetchDeliveryLocations,
+  type DeliveryLocation,
+} from "./data/deliveryLocationsApi";
 import type { SalesOrder } from "./data/sales";
 import { useSalesStore } from "./sales-store";
 import { formatCurrency } from "./design-system/format";
@@ -19,6 +23,15 @@ export default function POS() {
   const [cart, setCart] = useState<CartLine[]>([]);
   const [cashReceived, setCashReceived] = useState("");
   const [customerName, setCustomerName] = useState("");
+  const [transactionMode, setTransactionMode] = useState<"walk-in" | "delivery">("walk-in");
+  const [deliveryPhone, setDeliveryPhone] = useState("");
+  const [deliveryAddress, setDeliveryAddress] = useState("");
+  const [deliveryLocations, setDeliveryLocations] = useState<DeliveryLocation[]>([]);
+  const [deliveryLocationsLoading, setDeliveryLocationsLoading] = useState(false);
+  const [deliveryLocationsError, setDeliveryLocationsError] = useState("");
+  const [selectedProvinceId, setSelectedProvinceId] = useState("");
+  const [selectedCityId, setSelectedCityId] = useState("");
+  const [selectedBarangayId, setSelectedBarangayId] = useState("");
   const [processing, setProcessing] = useState(false);
   const [receipt, setReceipt] = useState<SalesOrder | null>(null);
 
@@ -55,6 +68,34 @@ export default function POS() {
     void loadProducts();
   }, []);
 
+  useEffect(() => {
+    let active = true;
+
+    async function loadDeliveryLocations() {
+      setDeliveryLocationsLoading(true);
+      setDeliveryLocationsError("");
+
+      const result = await fetchDeliveryLocations();
+
+      if (!active) return;
+
+      if (result.error) {
+        setDeliveryLocationsError(result.error);
+        setDeliveryLocations([]);
+      } else {
+        setDeliveryLocations(result.locations);
+      }
+
+      setDeliveryLocationsLoading(false);
+    }
+
+    void loadDeliveryLocations();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const activeProducts = useMemo(
     () => catalogProducts.filter((product) => product.status === "Active"),
     [catalogProducts]
@@ -82,7 +123,60 @@ export default function POS() {
   );
 
   const cash = Number(cashReceived) || 0;
-  const change = Math.max(0, cash - total);
+
+  const deliveryRoots = deliveryLocations.filter(
+    (location) =>
+      location.is_active &&
+      location.location_level === "province"
+  ).concat(
+    deliveryLocations.filter(
+      (location) =>
+        location.is_active &&
+        location.location_level === "city_municipality" &&
+        (location.admin_type === "highly_urbanized_city" ||
+          location.admin_type === "independent_component_city")
+    )
+  );
+
+  const selectedDeliveryRoot = deliveryRoots.find(
+    (location) => location.id === Number(selectedProvinceId)
+  );
+
+  const isIndependentCity =
+    selectedDeliveryRoot?.admin_type === "highly_urbanized_city" ||
+    selectedDeliveryRoot?.admin_type === "independent_component_city";
+
+  const deliveryCities = deliveryLocations.filter(
+    (location) =>
+      location.is_active &&
+      location.location_level === "city_municipality" &&
+      location.parent_id === Number(selectedProvinceId)
+  );
+
+  const selectedDeliveryParentId = isIndependentCity
+    ? selectedDeliveryRoot?.id
+    : Number(selectedCityId);
+
+  const deliveryBarangays = deliveryLocations.filter(
+    (location) =>
+      location.is_active &&
+      location.location_level === "barangay" &&
+      location.parent_id === selectedDeliveryParentId &&
+      location.delivery_enabled &&
+      location.delivery_fee !== null
+  );
+
+  const selectedBarangay = deliveryBarangays.find(
+    (location) => location.id === Number(selectedBarangayId)
+  );
+
+  const deliveryFee =
+    transactionMode === "delivery"
+      ? Number(selectedBarangay?.delivery_fee ?? 0)
+      : 0;
+
+  const transactionTotal = total + deliveryFee;
+  const change = Math.max(0, cash - transactionTotal);
   const units = cart.reduce((sum, line) => sum + line.qty, 0);
 
   function addToCart(product: CatalogProduct) {
@@ -253,6 +347,153 @@ export default function POS() {
     }
   }
 
+  async function completeDeliverySale() {
+    if (processingRef.current) return;
+
+    if (cart.length === 0) {
+      toast("Please add products to the cart first.", "amber");
+      return;
+    }
+
+    if (!customerName.trim()) {
+      toast("Please enter the customer's name.", "amber");
+      return;
+    }
+
+    if (!deliveryPhone.trim() || !deliveryAddress.trim()) {
+      toast("Please enter the delivery phone number and address.", "amber");
+      return;
+    }
+
+    if (!selectedBarangay) {
+      toast("Please select an enabled delivery barangay.", "amber");
+      return;
+    }
+
+    if (cash < transactionTotal) {
+      toast("Cash received is not enough to cover the total including delivery.", "red");
+      return;
+    }
+
+    const orderNumber = `POS-DEL-${Date.now()}`;
+
+    processingRef.current = true;
+    setProcessing(true);
+
+    try {
+      const { data, error } = await supabase.rpc(
+        "complete_pos_delivery_sale",
+        {
+          p_sale_number: orderNumber,
+          p_items: cart.map((line) => ({
+            sku: line.product.sku,
+            qty: line.qty,
+          })),
+          p_customer_name: customerName.trim(),
+          p_cash_received: cash,
+          p_delivery_location_id: selectedBarangay.id,
+          p_delivery_address: deliveryAddress.trim(),
+          p_delivery_phone: deliveryPhone.trim(),
+        }
+      );
+
+      if (error) throw error;
+
+      const sale = data as {
+        success: boolean;
+        message?: string;
+        sale_id: number;
+        sale_number: string;
+        subtotal: number;
+        delivery_fee: number;
+        delivery_location_name: string;
+        delivery_location_code: string;
+        total: number;
+        cash_received: number;
+        change_due: number;
+        items: {
+          productName: string;
+          sku: string;
+          qty: number;
+          unitPrice: number;
+        }[];
+      };
+
+      if (!sale?.success) {
+        toast(sale?.message || "Unable to complete delivery sale.", "red");
+        return;
+      }
+
+      const savedOrder: SalesOrder = {
+        id: Number(sale.sale_id),
+        orderNumber: sale.sale_number,
+        customerId: 0,
+        customerName: customerName.trim(),
+        date: new Date().toISOString().slice(0, 10),
+        items: (sale.items ?? []).map((item) => ({
+          productId:
+            catalogProducts.find((product) => product.sku === item.sku)?.id ??
+            0,
+          productName: item.productName,
+          sku: item.sku,
+          qty: Number(item.qty),
+          unitPrice: Number(item.unitPrice),
+        })),
+        total: Number(sale.total),
+        status: "Paid",
+        installment: false,
+        warrantyAddon: false,
+        installation: "",
+        deliveryFee: Number(sale.delivery_fee),
+        deliveryLocationName: sale.delivery_location_name,
+        deliveryAddress: deliveryAddress.trim(),
+        deliveryPhone: deliveryPhone.trim(),
+        cashReceived: Number(sale.cash_received),
+        changeDue: Number(sale.change_due),
+        notes: `Delivery POS sale. Product subtotal: ${formatCurrency(
+          Number(sale.subtotal)
+        )}. Delivery fee: ${formatCurrency(
+          Number(sale.delivery_fee)
+        )}. Cash received: ${formatCurrency(
+          Number(sale.cash_received)
+        )}. Change: ${formatCurrency(Number(sale.change_due))}.`,
+      };
+
+      addOrder(savedOrder);
+      setReceipt(savedOrder);
+      setCart([]);
+      setCashReceived("");
+      setCustomerName("");
+      setDeliveryPhone("");
+      setDeliveryAddress("");
+      setSelectedProvinceId("");
+      setSelectedCityId("");
+      setSelectedBarangayId("");
+      setSearch("");
+      setTransactionMode("walk-in");
+
+      const refreshed = await loadProducts();
+
+      if (!refreshed) {
+        toast(
+          "Delivery sale saved, but the product stock display could not refresh. Please refresh the page.",
+          "amber"
+        );
+      } else {
+        toast("Delivery sale completed and saved successfully.", "green");
+      }
+    } catch (error) {
+      toast(
+        error instanceof Error
+          ? error.message
+          : "Unable to complete delivery sale. Please try again.",
+        "red"
+      );
+    } finally {
+      processingRef.current = false;
+      setProcessing(false);
+    }
+  }
   const pageStyle = {
     fontFamily: "Arial, sans-serif",
     color: "#243247",
@@ -500,21 +741,41 @@ export default function POS() {
             </span>
           </div>
 
-          <label
-            style={{
-              display: "block",
-              fontSize: 12,
-              fontWeight: 600,
-              marginBottom: 6,
-            }}
-          >
-            Customer name (optional)
+          <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
+            <button
+              type="button"
+              onClick={() => setTransactionMode("walk-in")}
+              style={{
+                ...buttonStyle,
+                flex: 1,
+                background: transactionMode === "walk-in" ? "#174b7c" : "#edf2f7",
+                color: transactionMode === "walk-in" ? "#fff" : "#526174",
+              }}
+            >
+              Walk-in POS
+            </button>
+            <button
+              type="button"
+              onClick={() => setTransactionMode("delivery")}
+              style={{
+                ...buttonStyle,
+                flex: 1,
+                background: transactionMode === "delivery" ? "#174b7c" : "#edf2f7",
+                color: transactionMode === "delivery" ? "#fff" : "#526174",
+              }}
+            >
+              Delivery POS
+            </button>
+          </div>
+
+          <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
+            Customer name {transactionMode === "delivery" ? "(required)" : "(optional)"}
           </label>
 
           <input
             value={customerName}
             onChange={(event) => setCustomerName(event.target.value)}
-            placeholder="Walk-in Customer"
+            placeholder={transactionMode === "delivery" ? "Enter customer name" : "Walk-in Customer"}
             style={{
               width: "100%",
               boxSizing: "border-box",
@@ -524,6 +785,130 @@ export default function POS() {
               marginBottom: 16,
             }}
           />
+
+          {transactionMode === "delivery" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 18 }}>
+              <div>
+                <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
+                  Customer phone number *
+                </label>
+                <input
+                  value={deliveryPhone}
+                  onChange={(event) => setDeliveryPhone(event.target.value)}
+                  placeholder="Enter contact number"
+                  style={{ width: "100%", boxSizing: "border-box", padding: 10, border: "1px solid #d8e0e9", borderRadius: 8 }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
+                  Delivery address *
+                </label>
+                <textarea
+                  value={deliveryAddress}
+                  onChange={(event) => setDeliveryAddress(event.target.value)}
+                  placeholder="House number, street, subdivision or landmark"
+                  rows={3}
+                  style={{ width: "100%", boxSizing: "border-box", padding: 10, border: "1px solid #d8e0e9", borderRadius: 8, resize: "vertical" }}
+                />
+              </div>
+
+              {deliveryLocationsLoading && (
+                <p style={{ margin: 0, fontSize: 12, color: "#738196" }}>
+                  Loading delivery locations...
+                </p>
+              )}
+
+              {deliveryLocationsError && (
+                <p style={{ margin: 0, fontSize: 12, color: "#b42318" }}>
+                  Unable to load delivery locations: {deliveryLocationsError}
+                </p>
+              )}
+
+              {!deliveryLocationsLoading && !deliveryLocationsError && (
+                <>
+                  <div>
+                    <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
+                      Province or independent city *
+                    </label>
+                    <select
+                      value={selectedProvinceId}
+                      onChange={(event) => {
+                        setSelectedProvinceId(event.target.value);
+                        setSelectedCityId("");
+                        setSelectedBarangayId("");
+                      }}
+                      style={{ width: "100%", boxSizing: "border-box", padding: 10, border: "1px solid #d8e0e9", borderRadius: 8, background: "#fff" }}
+                    >
+                      <option value="">Select province or city</option>
+                      {deliveryRoots.map((location) => (
+                        <option key={location.id} value={location.id}>
+                          {location.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {selectedProvinceId && !isIndependentCity && (
+                    <div>
+                      <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
+                        City / Municipality *
+                      </label>
+                      <select
+                        value={selectedCityId}
+                        onChange={(event) => {
+                          setSelectedCityId(event.target.value);
+                          setSelectedBarangayId("");
+                        }}
+                        style={{ width: "100%", boxSizing: "border-box", padding: 10, border: "1px solid #d8e0e9", borderRadius: 8, background: "#fff" }}
+                      >
+                        <option value="">Select city or municipality</option>
+                        {deliveryCities.map((location) => (
+                          <option key={location.id} value={location.id}>
+                            {location.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {selectedDeliveryParentId && (
+                    <div>
+                      <label style={{ display: "block", fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
+                        Barangay *
+                      </label>
+                      <select
+                        value={selectedBarangayId}
+                        onChange={(event) => setSelectedBarangayId(event.target.value)}
+                        style={{ width: "100%", boxSizing: "border-box", padding: 10, border: "1px solid #d8e0e9", borderRadius: 8, background: "#fff" }}
+                      >
+                        <option value="">Select enabled barangay</option>
+                        {deliveryBarangays.map((location) => (
+                          <option key={location.id} value={location.id}>
+                            {location.name} — {formatCurrency(Number(location.delivery_fee))}
+                          </option>
+                        ))}
+                      </select>
+                      {deliveryBarangays.length === 0 && (
+                        <p style={{ margin: "6px 0 0", fontSize: 11, color: "#a15c00" }}>
+                          No barangays in this area have an active delivery fee configured yet.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {selectedBarangay && (
+                    <div style={{ display: "flex", justifyContent: "space-between", padding: 10, background: "#f0f6fc", borderRadius: 8 }}>
+                      <strong style={{ fontSize: 12 }}>Delivery fee</strong>
+                      <strong style={{ color: "#174b7c" }}>
+                        {formatCurrency(deliveryFee)}
+                      </strong>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
 
           {cart.length === 0 ? (
             <div
@@ -637,10 +1022,26 @@ export default function POS() {
                 fontSize: 15,
               }}
             >
-              <strong>Total Amount</strong>
-              <strong style={{ color: "#174b7c", fontSize: 20 }}>
-                {formatCurrency(total)}
-              </strong>
+              <div style={{ flex: 1 }}>
+                {transactionMode === "delivery" && (
+                  <>
+                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 7, fontSize: 13 }}>
+                      <span>Product subtotal</span>
+                      <span>{formatCurrency(total)}</span>
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 7, fontSize: 13 }}>
+                      <span>Delivery fee</span>
+                      <span>{formatCurrency(deliveryFee)}</span>
+                    </div>
+                  </>
+                )}
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <strong>Total Amount</strong>
+                  <strong style={{ color: "#174b7c", fontSize: 20 }}>
+                    {formatCurrency(transactionTotal)}
+                  </strong>
+                </div>
+              </div>
             </div>
 
             <label
@@ -687,13 +1088,26 @@ export default function POS() {
             </div>
 
             <button
-              onClick={completeSale}
+              onClick={() => {
+                if (transactionMode === "delivery") {
+                  void completeDeliverySale();
+                } else {
+                  void completeSale();
+                }
+              }}
               disabled={
                 processing ||
                 productsLoading ||
                 cart.length === 0 ||
-                cash < total ||
-                total <= 0
+                cash < transactionTotal ||
+                total <= 0 ||
+                (transactionMode === "delivery" &&
+                  (!customerName.trim() ||
+                    !deliveryPhone.trim() ||
+                    !deliveryAddress.trim() ||
+                    !selectedBarangay ||
+                    deliveryLocationsLoading ||
+                    !!deliveryLocationsError))
               }
               style={{
                 ...buttonStyle,
@@ -703,15 +1117,26 @@ export default function POS() {
                   processing ||
                   productsLoading ||
                   cart.length === 0 ||
-                  cash < total ||
-                  total <= 0
+                  cash < transactionTotal ||
+                  total <= 0 ||
+                  (transactionMode === "delivery" &&
+                    (!customerName.trim() ||
+                      !deliveryPhone.trim() ||
+                      !deliveryAddress.trim() ||
+                      !selectedBarangay ||
+                      deliveryLocationsLoading ||
+                      !!deliveryLocationsError))
                     ? "#aebbc9"
                     : "#167344",
                 color: "#ffffff",
                 fontSize: 14,
               }}
             >
-              {processing ? "Processing..." : "Complete Sale"}
+              {processing
+                ? "Processing..."
+                : transactionMode === "delivery"
+                  ? "Complete Delivery Sale"
+                  : "Complete Sale"}
             </button>
 
             <button
@@ -719,6 +1144,12 @@ export default function POS() {
                 setCart([]);
                 setCashReceived("");
                 setCustomerName("");
+                setDeliveryPhone("");
+                setDeliveryAddress("");
+                setSelectedProvinceId("");
+                setSelectedCityId("");
+                setSelectedBarangayId("");
+                setTransactionMode("walk-in");
               }}
               style={{
                 ...buttonStyle,
@@ -821,6 +1252,30 @@ export default function POS() {
               fontSize: 13,
             }}
           >
+            {receipt.deliveryLocationName && (
+              <>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 7 }}>
+                  <span>Product subtotal</span>
+                  <span>
+                    {formatCurrency(
+                      receipt.items.reduce(
+                        (sum, item) => sum + item.qty * item.unitPrice,
+                        0
+                      )
+                    )}
+                  </span>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 7 }}>
+                  <span>Delivery fee</span>
+                  <span>{formatCurrency(Number(receipt.deliveryFee ?? 0))}</span>
+                </div>
+                <div style={{ fontSize: 12, color: "#526174", marginBottom: 7 }}>
+                  <div>Delivery location: {receipt.deliveryLocationName}</div>
+                  {receipt.deliveryAddress && <div>Address: {receipt.deliveryAddress}</div>}
+                  {receipt.deliveryPhone && <div>Phone: {receipt.deliveryPhone}</div>}
+                </div>
+              </>
+            )}
             <div
               style={{
                 display: "flex",
@@ -901,3 +1356,8 @@ export default function POS() {
     </div>
   );
 }
+
+
+
+
+

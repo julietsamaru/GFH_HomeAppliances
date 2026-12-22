@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+﻿import { useRef, useState, type ReactNode } from "react";
 import { color } from "./design-system/tokens";
 import { ToastProvider } from "./design-system/toast";
 import type { GfaUser, NotificationItem } from "./design-system/account";
@@ -12,6 +12,8 @@ import Procurement from "./Procurement";
 import Sales from "./Sales";
 import POS from "./POS";
 import Reports from "./Reports";
+import DeliveryManagement from "./DeliveryManagement";
+import StaffManagement from "./StaffManagement";
 import { SalesStoreProvider } from "./sales-store";
 import { InventoryStoreProvider } from "./inventory-store";
 
@@ -23,8 +25,8 @@ const SEED_NOTIFICATIONS: NotificationItem[] = [
 ];
 
 const ROLE_MODULES: Record<string, NavKey[]> = {
-  Admin: ["dashboard", "inventory", "products", "procurement", "sales", "pos", "reports"],
-  Manager: ["dashboard", "inventory", "products", "procurement", "sales", "pos"],
+  Admin: ["dashboard", "inventory", "products", "procurement", "delivery", "sales", "pos", "reports", "staff"],
+  Manager: ["dashboard", "inventory", "products", "procurement", "delivery", "sales", "pos"],
   Staff: ["dashboard", "pos"],
 };
 
@@ -36,6 +38,8 @@ const MODULE_LABELS: Record<NavKey, string> = {
   sales: "Sales & Customers",
   pos: "Point of Sale",
   reports: "Reports",
+  delivery: "Delivery Management",
+  staff: "Staff Management",
 };
 
 const IS_ADMIN_PORTAL = import.meta.env.VITE_PORTAL === "admin";
@@ -76,6 +80,8 @@ export function AppShell({
     inventory: () => <Inventory />,
     products: () => <Products />,
     procurement: () => <Procurement />,
+    delivery: () => <DeliveryManagement />,
+    staff: () => <StaffManagement />,
     sales: () => <Sales />,
     pos: () => <POS />,
     reports: () => <Reports user={user} />,
@@ -260,7 +266,7 @@ export function AppShell({
                         transition: "all 150ms ease",
                       }}
                     >
-                      <span>{key === "dashboard" ? "▦" : "▣"}</span>
+                      <span>{key === "dashboard" ? "â–¦" : "â–£"}</span>
                       {MODULE_LABELS[key]}
                       {isPOS && (
                         <span
@@ -303,3 +309,5 @@ export function AppShell({
     </ToastProvider>
   );
 }
+
+
