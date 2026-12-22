@@ -23,7 +23,7 @@ const SR_STATUSES: SRStatus[] = ["Open", "In Progress", "Resolved"];
 // Sellable catalogue comes straight from the Products module — one source of truth.
 const CATALOGUE = PRODUCTS.filter((p) => p.status === "Active");
 
-const orderTotal = (o: SalesOrder) => o.items.reduce((s, l) => s + l.qty * l.unitPrice, 0);
+const orderTotal = (o: SalesOrder) => o.items.reduce((s, l) => s + l.qty * l.unitPrice, 0) + (o.deliveryFee ?? 0);
 const orderUnits = (o: SalesOrder) => o.items.reduce((s, l) => s + l.qty, 0);
 const num = (n: number) => (Number.isFinite(n) ? n : 0);
 const stamp = (s: string) => formatDateTime(s.replace(" ", "T"));
@@ -259,6 +259,21 @@ function OrderDrawer({ order, onClose, onAdvance }: { order: SalesOrder; onClose
         <StatBox label="Order total" value={formatCurrency(orderTotal(order))} />
         <StatBox label={`${order.items.length} product${order.items.length > 1 ? "s" : ""}`} value={`${formatNumber(orderUnits(order))} units`} />
       </div>
+      {(order.deliveryLocationName || order.deliveryAddress) && (
+        <div style={{ background: color.gfa50, border: `1px solid ${color.gfa100}`, borderRadius: 8, padding: "12px 14px", marginBottom: 14 }}>
+          <div style={{ fontFamily: font.sans, fontSize: 12, fontWeight: 700, color: color.gfa800, marginBottom: 6 }}>Delivery information</div>
+          {order.deliveryLocationName && (
+            <div style={{ fontFamily: font.sans, fontSize: 12.5, color: color.gfa800, marginBottom: 4 }}>
+              <span style={{ color: color.gfa300 }}>Delivery location: </span>{order.deliveryLocationName}
+            </div>
+          )}
+          {order.deliveryAddress && (
+            <div style={{ fontFamily: font.sans, fontSize: 12.5, color: color.gfa800 }}>
+              <span style={{ color: color.gfa300 }}>Shipping address: </span>{order.deliveryAddress}
+            </div>
+          )}
+        </div>
+      )}
       <div style={{ border: `1px solid ${color.gfa100}`, borderRadius: 10, overflow: "hidden", marginBottom: 14 }}>
         <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr 1fr", background: color.gfa50, padding: "8px 14px", borderBottom: `1px solid ${color.gfa100}` }}>
           {["Product", "Qty", "Unit price", "Subtotal"].map((h) => (
@@ -276,8 +291,21 @@ function OrderDrawer({ order, onClose, onAdvance }: { order: SalesOrder; onClose
             <div style={{ fontFamily: font.serif, fontSize: 14, fontWeight: 700, color: color.gfa800 }}>{formatCurrency(l.qty * l.unitPrice)}</div>
           </div>
         ))}
-        <div style={{ display: "flex", justifyContent: "flex-end", padding: "10px 14px", background: color.gfa50, borderTop: `1px solid ${color.gfa100}` }}>
-          <span style={{ fontFamily: font.serif, fontSize: 18, fontWeight: 700, color: color.gfa800 }}>{formatCurrency(orderTotal(order))}</span>
+        <div style={{ padding: "10px 14px", background: color.gfa50, borderTop: `1px solid ${color.gfa100}` }}>
+          <div style={{ display: "flex", justifyContent: "space-between", fontFamily: font.sans, fontSize: 12.5, marginBottom: 6 }}>
+            <span style={{ color: color.gfa300 }}>Product subtotal</span>
+            <span>{formatCurrency(order.items.reduce((sum, item) => sum + item.qty * item.unitPrice, 0))}</span>
+          </div>
+          {(order.deliveryFee ?? 0) > 0 && (
+            <div style={{ display: "flex", justifyContent: "space-between", fontFamily: font.sans, fontSize: 12.5, marginBottom: 6 }}>
+              <span style={{ color: color.gfa300 }}>Delivery fee</span>
+              <span>{formatCurrency(order.deliveryFee ?? 0)}</span>
+            </div>
+          )}
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: 8, borderTop: `1px solid ${color.gfa100}` }}>
+            <span style={{ fontFamily: font.sans, fontSize: 12, fontWeight: 700, color: color.gfa800 }}>Grand total</span>
+            <span style={{ fontFamily: font.serif, fontSize: 18, fontWeight: 700, color: color.gfa800 }}>{formatCurrency(orderTotal(order))}</span>
+          </div>
         </div>
       </div>
       {(order.installment || order.warrantyAddon || order.installation) && (

@@ -51,6 +51,8 @@ type DatabaseOnlineOrder = {
   payment_method: string;
   payment_status: string;
   shipping_address: string | null;
+  delivery_location_name: string | null;
+  delivery_fee: number | string | null;
   notes: string | null;
   created_at: string;
 };
@@ -195,7 +197,6 @@ function databaseOnlineSalesOrders(
     const extraNotes = [
       "Online customer order",
       order.payment_method,
-      order.shipping_address,
       order.notes,
       profile?.email,
       profile?.phone,
@@ -214,10 +215,14 @@ function databaseOnlineSalesOrders(
         qty: Number(item.quantity),
         unitPrice: Number(item.unit_price),
       })),
-      total: orderItems.reduce(
-        (sum, item) => sum + Number(item.line_total),
-        0,
-      ),
+      total:
+        orderItems.reduce(
+          (sum, item) => sum + Number(item.line_total),
+          0,
+        ) + Number(order.delivery_fee ?? 0),
+      deliveryFee: Number(order.delivery_fee ?? 0),
+      deliveryLocationName: order.delivery_location_name ?? "",
+      deliveryAddress: order.shipping_address ?? "",
       status,
       installment: false,
       warrantyAddon: false,
@@ -292,7 +297,7 @@ export function SalesStoreProvider({ children }: { children: ReactNode }) {
       const { data: ordersData, error: ordersError } = await supabase
         .from("orders")
         .select(
-          "id, order_number, customer_id, sale_id, status, payment_method, payment_status, shipping_address, notes, created_at",
+          "id, order_number, customer_id, sale_id, status, payment_method, payment_status, shipping_address, delivery_location_name, delivery_fee, notes, created_at",
         )
         .order("created_at", { ascending: false });
 
