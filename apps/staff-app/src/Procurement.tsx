@@ -1,36 +1,23 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
-import { color, font, radius, shadow, chartTheme } from "./design-system/tokens";
+﻿import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { color, font, radius, shadow } from "./design-system/tokens";
 import { formatCurrency, formatNumber, formatDate } from "./design-system/format";
-import { Card, PageHeader, Badge, Button, Tabs, Stars, StatusPipeline, SegmentedControl, InfoTooltip, EmptyState, ExportButton } from "./design-system/primitives";
+import { Card, PageHeader, Badge, Button, Tabs, StatusPipeline, SegmentedControl, InfoTooltip, EmptyState, ExportButton } from "./design-system/primitives";
 import { Table, type Column, SearchInput, FilterBar } from "./design-system/table";
 import { Modal, Drawer } from "./design-system/overlay";
-import { Select, NumberInput, DateInput, Textarea, Checkbox, Label } from "./design-system/inputs";
-import { IconPlus, IconTrash, IconSupplier, IconReports, IconMail, IconPhone, IconWarning, IconCheck } from "./design-system/icons";
-import { Avatar } from "./design-system/account";
+import { Select, NumberInput, DateInput, Textarea, Checkbox, Label, TextInput } from "./design-system/inputs";
+import { IconPlus, IconTrash, IconSupplier, IconWarning, IconCheck } from "./design-system/icons";
 import { useToast } from "./design-system/toast";
 import { PO_STEPS, SUPPLIER_STATUSES, poStatusTone, supplierStatusTone } from "./design-system/status";
-import { SUPPLIERS, INITIAL_POS, REORDER_SUGGESTIONS, ALL_PRODUCTS, SUPPLIER_CERTIFICATIONS, type Supplier, type PurchaseOrder, type POLineItem, type POStatus, type SupplierStatus } from "./data/procurement";
+import { SUPPLIERS, INITIAL_POS, REORDER_SUGGESTIONS, ALL_PRODUCTS, type Supplier, type PurchaseOrder, type POLineItem, type POStatus, type SupplierStatus } from "./data/procurement";
+import { fetchSuppliers, createSupplier, type DirectorySupplier, type NewSupplier } from "./data/suppliersApi";
 
-// ─── Derived values (selector layer — a DB view would take these over) ────
+// â”€â”€â”€ Derived values (selector layer â€” a DB view would take these over) â”€â”€â”€â”€
 
 const poTotal = (po: PurchaseOrder) => po.items.reduce((s, l) => s + l.qty * l.unitCost, 0);
 const poUnits = (po: PurchaseOrder) => po.items.reduce((s, l) => s + l.qty, 0);
 const num = (n: number) => (Number.isFinite(n) ? n : 0);
 
-function ordersForSupplier(supplier: Supplier, pos: PurchaseOrder[]) {
-  const live = pos
-    .filter((p) => p.supplierId === supplier.id)
-    .map((p) => ({ po: p.poNumber, date: p.createdDate, items: p.items.length, value: poTotal(p), status: p.status }));
-  const older = supplier.orderHistory.filter((h) => !live.some((l) => l.po === h.po));
-  return [...live, ...older].sort((a, b) => (a.date < b.date ? 1 : -1));
-}
-
-function defectTone(rate: number): string {
-  return rate > 2 ? color.statusRed : rate > 1 ? color.statusAmber : color.statusGreen;
-}
-
-// ─── Small shared bits ──────────────────────────────────────────────────
+// â”€â”€â”€ Small shared bits â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function StatBox({ label, value }: { label: string; value: string }) {
   return (
@@ -63,11 +50,11 @@ function SectionTitle({ children, hint }: { children: ReactNode; hint?: string }
   );
 }
 
-// ─── Supplier card ──────────────────────────────────────────────────────
+// â”€â”€â”€ Supplier card â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-function SupplierCard({ supplier, onClick }: { supplier: Supplier; onClick: () => void }) {
+function SupplierCard({ supplier, onClick }: { supplier: DirectorySupplier; onClick: () => void }) {
   const [hover, setHover] = useState(false);
-  const review = supplier.status === "Under Review";
+
   return (
     <div
       role="button"
@@ -84,7 +71,7 @@ function SupplierCard({ supplier, onClick }: { supplier: Supplier; onClick: () =
       style={{
         background: color.white,
         borderRadius: radius.card,
-        border: `1.5px solid ${hover ? color.gfa300 : review ? "#FDE68A" : color.gfa100}`,
+        border: `1.5px solid ${hover ? color.gfa300 : color.gfa100}`,
         boxShadow: shadow.rest,
         cursor: "pointer",
         padding: "18px 20px",
@@ -95,203 +82,132 @@ function SupplierCard({ supplier, onClick }: { supplier: Supplier; onClick: () =
         <div style={{ width: 40, height: 40, borderRadius: 10, background: color.gfa50, display: "flex", alignItems: "center", justifyContent: "center", color: color.gfa500 }}>
           <IconSupplier size={20} />
         </div>
-        <Badge label={supplier.status} tone={supplierStatusTone(supplier.status)} />
+        <Badge label={supplier.status} tone={supplierStatusTone(supplier.status as SupplierStatus)} />
       </div>
-      <h3 style={{ fontFamily: font.serif, fontSize: 15, fontWeight: 600, color: color.gfa800, margin: "0 0 4px" }}>{supplier.name}</h3>
-      <p style={{ fontFamily: font.sans, fontSize: 12, color: color.gfa300, margin: "0 0 12px" }}>
-        {supplier.categories.join(" · ")} · {supplier.country}
-      </p>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 12 }}>
-        {[
-          { label: "MOQ", value: `${supplier.moq} units` },
-          { label: "Lead time", value: `${supplier.leadDays} days` },
-          { label: "Defect rate", value: `${supplier.defectRate}%` },
-          { label: "Payment", value: supplier.paymentTerms },
-        ].map((k) => (
-          <div key={k.label} style={{ background: color.gfa50, borderRadius: 6, padding: "7px 10px" }}>
-            <div style={{ fontFamily: font.sans, fontSize: 10.5, color: color.gfa300 }}>{k.label}</div>
-            <div style={{ fontFamily: font.sans, fontSize: 12.5, fontWeight: 500, color: color.gfa800 }}>{k.value}</div>
-          </div>
-        ))}
-      </div>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <Stars rating={supplier.qualityRating} />
-        <span style={{ fontFamily: font.sans, fontSize: 11, color: color.gfa300 }}>{supplier.contact}</span>
+      <h3 style={{ fontFamily: font.serif, fontSize: 15, fontWeight: 600, color: color.gfa800, margin: "0 0 12px" }}>{supplier.name}</h3>
+      <div style={{ display: "flex", flexDirection: "column", gap: 7, fontFamily: font.sans, fontSize: 12, color: color.gfa300 }}>
+        {supplier.contact && <div>Contact: {supplier.contact}</div>}
+        {supplier.email && <div>{supplier.email}</div>}
+        {supplier.phone && <div>{supplier.phone}</div>}
+        {supplier.address && <div>{supplier.address}</div>}
       </div>
     </div>
   );
 }
 
-// ─── Supplier detail (4 tabs: Overview / Performance / Orders / Documents) ─
-
-type SupplierTab = "overview" | "performance" | "orders" | "documents";
-
-function SupplierDrawer({ supplier, purchaseOrders, onClose, onCreatePO }: { supplier: Supplier; purchaseOrders: PurchaseOrder[]; onClose: () => void; onCreatePO: (s: Supplier) => void }) {
-  const [tab, setTab] = useState<SupplierTab>("overview");
-  const toast = useToast();
-  const orders = ordersForSupplier(supplier, purchaseOrders);
-  const avgOnTime = supplier.performance.reduce((s, p) => s + p.onTime, 0) / supplier.performance.length;
-  const avgDefect = supplier.performance.reduce((s, p) => s + p.defect, 0) / supplier.performance.length;
-  const certs = SUPPLIER_CERTIFICATIONS[supplier.id] ?? [];
-  const today = new Date().toISOString().slice(0, 10);
-
+function SupplierDrawer({ supplier, onClose }: { supplier: DirectorySupplier; onClose: () => void }) {
   return (
-    <Drawer title={supplier.name} subtitle={`${supplier.categories.join(", ")} · ${supplier.country}`} onClose={onClose} width={520}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <Badge label={supplier.status} tone={supplierStatusTone(supplier.status)} />
-          <Stars rating={supplier.qualityRating} />
-        </div>
-        <Button size="small" icon={<IconPlus size={13} />} onClick={() => onCreatePO(supplier)}>Create PO</Button>
+    <Drawer title={supplier.name} subtitle="Supplier information" onClose={onClose} width={480}>
+      <div style={{ marginBottom: 18 }}>
+        <Badge label={supplier.status} tone={supplierStatusTone(supplier.status as SupplierStatus)} />
       </div>
-
-      <Tabs
-        tabs={[
-          { id: "overview", label: "Overview" },
-          { id: "performance", label: "Performance" },
-          { id: "orders", label: "Orders", count: orders.length },
-          { id: "documents", label: "Documents" },
+      <SectionTitle>Contact information</SectionTitle>
+      <InfoRows
+        rows={[
+          ["Contact person", supplier.contact || "Not provided"],
+          ["Email", supplier.email || "Not provided"],
+          ["Phone", supplier.phone || "Not provided"],
+          ["Address", supplier.address || "Not provided"],
+          ["Date added", supplier.createdAt ? formatDate(supplier.createdAt) : "Not available"],
         ]}
-        active={tab}
-        onChange={setTab}
       />
-
-      <div style={{ marginTop: 18 }}>
-        {tab === "overview" && (
-          <div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, marginBottom: 18 }}>
-              <StatBox label="MOQ" value={`${supplier.moq} units`} />
-              <StatBox label="Lead time" value={`${supplier.leadDays} days`} />
-              <StatBox label="Defect rate" value={`${supplier.defectRate}%`} />
-            </div>
-            <div style={{ background: color.gfa50, borderRadius: 10, padding: "14px 16px", border: `1px solid ${color.gfa100}` }}>
-              <div style={{ fontFamily: font.sans, fontSize: 11, fontWeight: 600, letterSpacing: 0.6, textTransform: "uppercase", color: color.gfa800, marginBottom: 10 }}>Contact</div>
-              <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 10 }}>
-                <Avatar initials={supplier.contact.split(" ").map((n) => n[0]).join("")} size={36} />
-                <div>
-                  <div style={{ fontFamily: font.sans, fontSize: 13.5, fontWeight: 500, color: color.gfa800 }}>{supplier.contact}</div>
-                  <div style={{ fontFamily: font.sans, fontSize: 11.5, color: color.gfa300 }}>{supplier.contactRole}</div>
-                </div>
-              </div>
-              <InfoRows
-                rows={[
-                  ["Email", <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><IconMail size={13} />{supplier.email}</span>],
-                  ["Phone", <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><IconPhone size={13} />{supplier.phone}</span>],
-                  ["Payment terms", supplier.paymentTerms],
-                  ["Contract currency", supplier.currency],
-                  ["Contract expiry", formatDate(supplier.contractExpiry)],
-                  ["GFH account manager", supplier.accountManager],
-                ]}
-              />
-            </div>
-          </div>
-        )}
-
-        {tab === "performance" && (
-          <div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 18 }}>
-              <StatBox label="Avg on-time delivery" value={`${avgOnTime.toFixed(1)}%`} />
-              <StatBox label="Avg defect rate" value={`${avgDefect.toFixed(1)}%`} />
-            </div>
-            <SectionTitle hint="On-time % = purchase orders received by the promised date ÷ purchase orders due that month.">On-time delivery % — Apr to Sep 2026</SectionTitle>
-            <div style={{ height: 180, marginBottom: 22 }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={supplier.performance} margin={{ top: 4, right: 8, left: -10, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.gridColor} vertical={false} />
-                  <XAxis dataKey="month" tick={chartTheme.axisTick} axisLine={false} tickLine={false} />
-                  <YAxis domain={[70, 100]} tick={chartTheme.axisTick} axisLine={false} tickLine={false} tickFormatter={(v: number) => `${v}%`} />
-                  <Tooltip formatter={(v) => `${v}%`} contentStyle={chartTheme.tooltipContentStyle} />
-                  <Bar dataKey="onTime" name="On-time" fill={color.gfa500} radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-            <SectionTitle hint="Defect rate = units rejected at goods-in inspection ÷ units received that month. Lower is better.">Quality: defect rate trend % — Apr to Sep 2026</SectionTitle>
-            <div style={{ height: 160 }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={supplier.performance} margin={{ top: 4, right: 8, left: -10, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.gridColor} vertical={false} />
-                  <XAxis dataKey="month" tick={chartTheme.axisTick} axisLine={false} tickLine={false} />
-                  <YAxis tick={chartTheme.axisTick} axisLine={false} tickLine={false} tickFormatter={(v: number) => `${v}%`} />
-                  <Tooltip formatter={(v) => `${v}%`} contentStyle={chartTheme.tooltipContentStyle} />
-                  <Line type="monotone" dataKey="defect" name="Defect rate" stroke={color.gfa800} strokeWidth={2.2} dot={{ r: 3, fill: color.gfa800, strokeWidth: 0 }} activeDot={{ r: 5 }} />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        )}
-
-        {tab === "orders" && (
-          <div>
-            <div style={{ fontFamily: font.sans, fontSize: 12.5, color: color.gfa300, marginBottom: 12 }}>{orders.length} purchase orders on record</div>
-            {orders.map((o) => (
-              <div key={o.po} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "12px 14px", marginBottom: 8, background: color.gfa50, border: `1px solid ${color.gfa100}`, borderRadius: 8 }}>
-                <div>
-                  <div style={{ fontFamily: font.sans, fontSize: 13, fontWeight: 600, color: color.gfa800 }}>{o.po}</div>
-                  <div style={{ fontFamily: font.sans, fontSize: 11.5, color: color.gfa300 }}>
-                    {formatDate(o.date)} · {o.items} line item{o.items > 1 ? "s" : ""}
-                  </div>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <span style={{ fontFamily: font.serif, fontSize: 15, fontWeight: 700, color: color.gfa800 }}>{formatCurrency(o.value)}</span>
-                  <Badge label={o.status} tone={poStatusTone(o.status)} />
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {tab === "documents" && (
-          <div>
-            <SectionTitle>Certifications</SectionTitle>
-            {certs.length === 0 ? (
-              <div style={{ fontFamily: font.sans, fontSize: 12.5, color: color.gfa300, marginBottom: 18 }}>No certifications on file.</div>
-            ) : (
-              <div style={{ marginBottom: 20 }}>
-                {certs.map((c) => {
-                  const expired = c.validUntil < today;
-                  const soon = !expired && c.validUntil < new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10);
-                  return (
-                    <div key={c.name} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "10px 14px", marginBottom: 6, border: `1px solid ${color.gfa100}`, borderRadius: 8 }}>
-                      <div>
-                        <div style={{ fontFamily: font.sans, fontSize: 12.5, fontWeight: 600, color: color.gfa800 }}>{c.name}</div>
-                        <div style={{ fontFamily: font.sans, fontSize: 11, color: color.gfa300 }}>
-                          {c.issuer} · valid until {formatDate(c.validUntil)}
-                        </div>
-                      </div>
-                      <Badge label={expired ? "Expired" : soon ? "Expiring soon" : "Valid"} tone={expired ? "red" : soon ? "amber" : "green"} />
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            <SectionTitle>Contract documents</SectionTitle>
-            {supplier.contracts.map((c) => (
-              <div key={c.name} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "10px 12px", marginBottom: 6, background: color.gfa50, border: `1px solid ${color.gfa100}`, borderRadius: 8 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <span style={{ color: color.gfa500, display: "flex" }}><IconReports size={16} /></span>
-                  <div>
-                    <div style={{ fontFamily: font.sans, fontSize: 12.5, fontWeight: 500, color: color.gfa800 }}>{c.name}</div>
-                    <div style={{ fontFamily: font.sans, fontSize: 11, color: color.gfa300 }}>
-                      {formatDate(c.date)} · {c.size}
-                    </div>
-                  </div>
-                </div>
-                <Button variant="secondary" size="small" onClick={() => toast(`✓ Downloading ${c.name}`)}>Download</Button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
     </Drawer>
   );
 }
 
-// ─── PO detail drawer ───────────────────────────────────────────────────
+function CreateSupplierModal({
+  onClose,
+  onSave,
+}: {
+  onClose: () => void;
+  onSave: (input: NewSupplier) => Promise<void>;
+}) {
+  const [name, setName] = useState("");
+  const [contact, setContact] = useState("");
+  const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [address, setAddress] = useState("");
+  const [status, setStatus] = useState("Active");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
 
+  async function submit() {
+    if (!name.trim()) {
+      setError("Supplier name is required.");
+      return;
+    }
+
+    setSaving(true);
+    setError("");
+    try {
+      await onSave({ name, contact, email, phone, address, status });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to save supplier.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal
+      title="Add Supplier"
+      onClose={onClose}
+      width={520}
+      footer={
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+          <Button variant="secondary" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button onClick={() => void submit()} disabled={saving}>
+            {saving ? "Saving..." : "Save Supplier"}
+          </Button>
+        </div>
+      }
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 13 }}>
+        <div>
+          <Label htmlFor="supplier-name">Supplier name *</Label>
+          <TextInput id="supplier-name" value={name} onChange={setName} placeholder="Enter supplier name" />
+        </div>
+        <div>
+          <Label htmlFor="supplier-contact">Contact person</Label>
+          <TextInput id="supplier-contact" value={contact} onChange={setContact} placeholder="Enter contact person" />
+        </div>
+        <div>
+          <Label htmlFor="supplier-email">Email</Label>
+          <TextInput id="supplier-email" type="email" value={email} onChange={setEmail} placeholder="Enter email address" />
+        </div>
+        <div>
+          <Label htmlFor="supplier-phone">Phone</Label>
+          <TextInput id="supplier-phone" type="tel" value={phone} onChange={setPhone} placeholder="Enter phone number" />
+        </div>
+        <div>
+          <Label htmlFor="supplier-address">Address</Label>
+          <Textarea id="supplier-address" value={address} onChange={setAddress} placeholder="Enter supplier address" rows={3} />
+        </div>
+        <div>
+          <Label htmlFor="supplier-status">Status</Label>
+          <Select
+            id="supplier-status"
+            value={status}
+            onChange={setStatus}
+            options={[
+              { value: "Active", label: "Active" },
+              { value: "Under Review", label: "Under Review" },
+              { value: "Inactive", label: "Inactive" },
+            ]}
+          />
+        </div>
+        {error && <div style={{ color: color.statusRed, fontSize: 12 }}>{error}</div>}
+      </div>
+    </Modal>
+  );
+}
+
+// ─── PO detail drawer ───
 function PODrawer({ po, onClose, onAdvance }: { po: PurchaseOrder; onClose: () => void; onAdvance: (id: number, status: POStatus) => void }) {
   const next = PO_STEPS[PO_STEPS.indexOf(po.status) + 1];
   return (
-    <Drawer title={po.poNumber} subtitle={`${po.supplierName} · created ${formatDate(po.createdDate)} by ${po.createdBy}`} onClose={onClose} width={480}>
+    <Drawer title={po.poNumber} subtitle={`${po.supplierName} Â· created ${formatDate(po.createdDate)} by ${po.createdBy}`} onClose={onClose} width={480}>
       <div style={{ marginBottom: 20 }}>
         <StatusPipeline steps={PO_STEPS} current={po.status} />
       </div>
@@ -343,7 +259,7 @@ function PODrawer({ po, onClose, onAdvance }: { po: PurchaseOrder; onClose: () =
   );
 }
 
-// ─── Create PO modal ────────────────────────────────────────────────────
+// â”€â”€â”€ Create PO modal â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 type Line = { productId: number; qty: number; unitCost: number };
 
@@ -395,7 +311,7 @@ function CreatePOModal({ initialSupplier, initialLines, nextNumber, onClose, onS
 
   return (
     <Modal
-      title={`Create Purchase Order · ${nextNumber}`}
+      title={`Create Purchase Order Â· ${nextNumber}`}
       onClose={onClose}
       width={620}
       footer={
@@ -409,7 +325,7 @@ function CreatePOModal({ initialSupplier, initialLines, nextNumber, onClose, onS
         <Label htmlFor="po-supplier">Supplier</Label>
         <Select id="po-supplier" value={String(supplierId)} onChange={(v) => setSupplierId(Number(v))} options={SUPPLIERS.map((s) => ({ value: String(s.id), label: s.name }))} />
         <div style={{ fontFamily: font.sans, fontSize: 11.5, color: color.gfa300, marginTop: 5 }}>
-          Lead time {supplier.leadDays} days · MOQ {supplier.moq} units · {supplier.paymentTerms}
+          Lead time {supplier.leadDays} days Â· MOQ {supplier.moq} units Â· {supplier.paymentTerms}
         </div>
       </div>
 
@@ -420,13 +336,13 @@ function CreatePOModal({ initialSupplier, initialLines, nextNumber, onClose, onS
         </div>
         <div style={{ border: `1px solid ${color.gfa100}`, borderRadius: 10, overflow: "hidden" }}>
           <div style={{ display: "grid", gridTemplateColumns: "minmax(0,2.2fr) 84px 120px 40px", background: color.gfa50, borderBottom: `1px solid ${color.gfa100}`, padding: "8px 12px", gap: 8 }}>
-            {["Product", "Qty", "Unit cost (₱)", ""].map((h) => (
+            {["Product", "Qty", "Unit cost (â‚±)", ""].map((h) => (
               <div key={h} style={{ fontFamily: font.sans, fontSize: 11, fontWeight: 600, color: color.gfa300, textTransform: "uppercase", letterSpacing: 0.4 }}>{h}</div>
             ))}
           </div>
           {lines.map((l, i) => (
             <div key={i} style={{ display: "grid", gridTemplateColumns: "minmax(0,2.2fr) 84px 120px 40px", gap: 8, padding: "10px 12px", borderBottom: i < lines.length - 1 ? `1px solid ${color.gfa50}` : "none", alignItems: "center" }}>
-              <Select value={String(l.productId)} onChange={(v) => pickProduct(i, Number(v))} options={[{ value: "0", label: "Select product…" }, ...ALL_PRODUCTS.map((p) => ({ value: String(p.id), label: p.name }))]} />
+              <Select value={String(l.productId)} onChange={(v) => pickProduct(i, Number(v))} options={[{ value: "0", label: "Select productâ€¦" }, ...ALL_PRODUCTS.map((p) => ({ value: String(p.id), label: p.name }))]} />
               <NumberInput value={l.qty} onChange={(v) => setLine(i, { qty: v })} min={1} />
               <NumberInput value={l.unitCost} onChange={(v) => setLine(i, { unitCost: v })} min={0} />
               <button
@@ -441,7 +357,7 @@ function CreatePOModal({ initialSupplier, initialLines, nextNumber, onClose, onS
           ))}
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 16px", background: color.gfa50, borderTop: `1px solid ${color.gfa100}` }}>
             <span style={{ fontFamily: font.sans, fontSize: 12.5, color: color.gfa300 }}>
-              {formatNumber(units)} units · {validLines.length} product{validLines.length !== 1 ? "s" : ""}
+              {formatNumber(units)} units Â· {validLines.length} product{validLines.length !== 1 ? "s" : ""}
             </span>
             <span style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
               <span style={{ fontFamily: font.sans, fontSize: 12, color: color.gfa300 }}>Total</span>
@@ -464,7 +380,7 @@ function CreatePOModal({ initialSupplier, initialLines, nextNumber, onClose, onS
       </div>
       <div style={{ marginBottom: 16 }}>
         <Label htmlFor="po-notes">Notes</Label>
-        <Textarea id="po-notes" value={notes} onChange={setNotes} rows={2} placeholder="Special instructions, references, urgency…" />
+        <Textarea id="po-notes" value={notes} onChange={setNotes} rows={2} placeholder="Special instructions, references, urgencyâ€¦" />
       </div>
       <div style={{ padding: "12px 14px", background: color.gfa50, borderRadius: 8, border: `1px solid ${color.gfa100}` }}>
         <Checkbox checked={sendNow} onChange={setSendNow} label="Send to supplier immediately (unchecked = saved as Draft)" />
@@ -473,16 +389,26 @@ function CreatePOModal({ initialSupplier, initialLines, nextNumber, onClose, onS
   );
 }
 
-// ─── Main module ────────────────────────────────────────────────────────
+// â”€â”€â”€ Main module â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 type SubView = "suppliers" | "pos" | "reorder";
 
-export default function Procurement() {
+type ProcurementProps = {
+  userRole?: string;
+};
+
+export default function Procurement({ userRole }: ProcurementProps) {
+  const canManageSuppliers = userRole === "Admin" || userRole === "Manager";
+
   const [subView, setSubView] = useState<SubView>("suppliers");
   const [suppView, setSuppView] = useState<"grid" | "table">("grid");
   const [search, setSearch] = useState("");
   const [filterStatus, setFilterStatus] = useState<SupplierStatus | "">("");
   const [selectedSupplierId, setSelectedSupplierId] = useState<number | null>(null);
+  const [directorySuppliers, setDirectorySuppliers] = useState<DirectorySupplier[]>([]);
+  const [supplierLoading, setSupplierLoading] = useState(true);
+  const [supplierError, setSupplierError] = useState<string | null>(null);
+  const [showCreateSupplier, setShowCreateSupplier] = useState(false);
   const [purchaseOrders, setPOs] = useState<PurchaseOrder[]>(INITIAL_POS);
   const [poSearch, setPOSearch] = useState("");
   const [poFilter, setPOFilter] = useState<POStatus | "all">("all");
@@ -490,15 +416,49 @@ export default function Procurement() {
   const [creating, setCreating] = useState<{ supplier?: Supplier; lines?: Line[] } | null>(null);
   const toast = useToast();
 
+  useEffect(() => {
+    let active = true;
+
+    fetchSuppliers()
+      .then((rows) => {
+        if (active) {
+          setDirectorySuppliers(rows);
+          setSupplierError(null);
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          setSupplierError(error instanceof Error ? error.message : "Unable to load suppliers.");
+        }
+      })
+      .finally(() => {
+        if (active) setSupplierLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+
+
   const filteredSuppliers = useMemo(() => {
     const q = search.toLowerCase();
-    return SUPPLIERS.filter((s) => {
-      if (q && !s.name.toLowerCase().includes(q) && !s.contact.toLowerCase().includes(q)) return false;
-      if (filterStatus && s.status !== filterStatus) return false;
+
+    return directorySuppliers.filter((supplier) => {
+      const searchable = [
+        supplier.name,
+        supplier.contact,
+        supplier.email,
+        supplier.phone,
+        supplier.address,
+      ].join(" ").toLowerCase();
+
+      if (q && !searchable.includes(q)) return false;
+      if (filterStatus && supplier.status !== filterStatus) return false;
       return true;
     });
-  }, [search, filterStatus]);
-
+  }, [directorySuppliers, search, filterStatus]);
   const filteredPOs = useMemo(() => {
     const q = poSearch.toLowerCase();
     return purchaseOrders.filter((po) => {
@@ -513,7 +473,7 @@ export default function Procurement() {
     return `PO-${max + 1}`;
   }, [purchaseOrders]);
 
-  const selectedSupplier = selectedSupplierId !== null ? SUPPLIERS.find((s) => s.id === selectedSupplierId) ?? null : null;
+  const selectedSupplier = selectedSupplierId !== null ? directorySuppliers.find((s) => s.id === selectedSupplierId) ?? null : null;
   const selectedPO = selectedPOId !== null ? purchaseOrders.find((p) => p.id === selectedPOId) ?? null : null;
 
   function startPO(supplier?: Supplier, lines?: Line[]) {
@@ -525,32 +485,30 @@ export default function Procurement() {
     setPOs((prev) => [po, ...prev]);
     setCreating(null);
     setSubView("pos");
-    toast(`✓ ${po.poNumber} ${po.status === "Sent" ? "sent to supplier" : "saved as draft"}`);
+    toast(`âœ“ ${po.poNumber} ${po.status === "Sent" ? "sent to supplier" : "saved as draft"}`);
   }
 
   function advancePO(id: number, status: POStatus) {
     setPOs((prev) => prev.map((p) => (p.id === id ? { ...p, status } : p)));
-    toast(`✓ Marked as ${status}`);
+    toast(`âœ“ Marked as ${status}`);
   }
 
-  const supplierColumns: Column<Supplier>[] = [
-    { key: "name", label: "Supplier", sortable: true, sortValue: (s) => s.name.toLowerCase(), render: (s) => (<div><div style={{ fontFamily: font.sans, fontSize: 13.5, fontWeight: 500, color: color.gfa800 }}>{s.name}</div><div style={{ fontFamily: font.sans, fontSize: 11, color: color.gfa300 }}>{s.country}</div></div>) },
-    { key: "cats", label: "Categories", render: (s) => <span style={{ fontSize: 12 }}>{s.categories.join(", ")}</span> },
-    { key: "contact", label: "Contact", render: (s) => (<div><div style={{ fontSize: 12.5 }}>{s.contact}</div><div style={{ fontSize: 11, color: color.gfa300 }}>{s.contactRole}</div></div>) },
-    { key: "moq", label: "MOQ", sortable: true, sortValue: (s) => s.moq, render: (s) => s.moq },
-    { key: "lead", label: "Lead time", sortable: true, sortValue: (s) => s.leadDays, render: (s) => `${s.leadDays} days` },
-    { key: "defect", label: "Defect %", sortable: true, sortValue: (s) => s.defectRate, render: (s) => <span style={{ fontWeight: 600, color: defectTone(s.defectRate) }}>{s.defectRate}%</span> },
-    { key: "rating", label: "Rating", sortable: true, sortValue: (s) => s.qualityRating, render: (s) => <Stars rating={s.qualityRating} /> },
-    { key: "status", label: "Status", sortable: true, sortValue: (s) => s.status, render: (s) => <Badge label={s.status} tone={supplierStatusTone(s.status)} /> },
+  const supplierColumns: Column<DirectorySupplier>[] = [
+    { key: "name", label: "Supplier", sortable: true, sortValue: (s) => s.name.toLowerCase(), render: (s) => <span style={{ fontWeight: 600, color: color.gfa800 }}>{s.name}</span> },
+    { key: "contact", label: "Contact person", render: (s) => s.contact || "Not provided" },
+    { key: "email", label: "Email", render: (s) => s.email || "Not provided" },
+    { key: "phone", label: "Phone", render: (s) => s.phone || "Not provided" },
+    { key: "address", label: "Address", render: (s) => s.address || "Not provided" },
+    { key: "status", label: "Status", sortable: true, sortValue: (s) => s.status, render: (s) => <Badge label={s.status} tone={supplierStatusTone(s.status as SupplierStatus)} /> },
+    { key: "createdAt", label: "Date added", render: (s) => s.createdAt ? formatDate(s.createdAt) : "Not available" },
   ];
-
   const poColumns: Column<PurchaseOrder>[] = [
     { key: "po", label: "PO number", sortable: true, sortValue: (p) => p.poNumber, render: (p) => (<div><div style={{ fontFamily: font.sans, fontSize: 13.5, fontWeight: 600, color: color.gfa800 }}>{p.poNumber}</div><div style={{ fontSize: 11, color: color.gfa300 }}>{formatDate(p.createdDate)}</div></div>) },
     { key: "supplier", label: "Supplier", sortable: true, sortValue: (p) => p.supplierName.toLowerCase(), render: (p) => p.supplierName },
     { key: "items", label: "Items", render: (p) => (<div><div style={{ fontSize: 12.5 }}>{p.items.length} product{p.items.length > 1 ? "s" : ""}</div><div style={{ fontSize: 11, color: color.gfa300 }}>{formatNumber(poUnits(p))} units</div></div>) },
     { key: "value", label: "Total value", sortable: true, sortValue: (p) => poTotal(p), render: (p) => <span style={{ fontFamily: font.serif, fontSize: 15, fontWeight: 700, color: color.gfa800 }}>{formatCurrency(poTotal(p))}</span> },
     { key: "status", label: "Status", sortable: true, sortValue: (p) => PO_STEPS.indexOf(p.status), render: (p) => <Badge label={p.status} tone={poStatusTone(p.status)} /> },
-    { key: "delivery", label: "Expected delivery", sortable: true, sortValue: (p) => p.expectedDelivery, render: (p) => (p.expectedDelivery ? formatDate(p.expectedDelivery) : "—") },
+    { key: "delivery", label: "Expected delivery", sortable: true, sortValue: (p) => p.expectedDelivery, render: (p) => (p.expectedDelivery ? formatDate(p.expectedDelivery) : "â€”") },
     { key: "by", label: "Created by", render: (p) => <span style={{ color: color.gfa300 }}>{p.createdBy}</span> },
   ];
 
@@ -560,14 +518,25 @@ export default function Procurement() {
     <div>
       <PageHeader
         title="Supplier & Procurement"
-        description={`${SUPPLIERS.filter((s) => s.status === "Active").length} active suppliers · ${openPOs} open purchase orders`}
-        action={<Button icon={<IconPlus size={13} />} onClick={() => startPO()}>Create PO</Button>}
+        description={`${directorySuppliers.filter((s) => s.status === "Active").length} active suppliers · ${openPOs} open purchase orders`}
+        action={
+          <div style={{ display: "flex", gap: 8 }}>
+            {canManageSuppliers && (
+              <Button icon={<IconPlus size={13} />} onClick={() => setShowCreateSupplier(true)}>
+                Add Supplier
+              </Button>
+            )}
+            <Button icon={<IconPlus size={13} />} onClick={() => startPO()}>
+              Create PO
+            </Button>
+          </div>
+        }
       />
 
       <div style={{ marginBottom: 20 }}>
         <Tabs
           tabs={[
-            { id: "suppliers", label: "Supplier Directory", count: SUPPLIERS.length },
+            { id: "suppliers", label: "Supplier Directory", count: directorySuppliers.length },
             { id: "pos", label: "Purchase Orders", count: purchaseOrders.length },
             { id: "reorder", label: "Reorder Suggestions", count: REORDER_SUGGESTIONS.length },
           ]}
@@ -580,14 +549,18 @@ export default function Procurement() {
         <div>
           <Card style={{ marginBottom: 16, padding: "14px 16px" }}>
             <FilterBar>
-              <SearchInput value={search} onChange={setSearch} placeholder="Search suppliers or contacts…" />
+              <SearchInput value={search} onChange={setSearch} placeholder="Search suppliers or contactsâ€¦" />
               <Select value={filterStatus} onChange={(v) => setFilterStatus(v as SupplierStatus | "")} options={[{ value: "", label: "All Statuses" }, ...SUPPLIER_STATUSES.map((s) => ({ value: s, label: s }))]} />
               <div style={{ marginLeft: "auto" }}>
                 <SegmentedControl value={suppView} onChange={setSuppView} options={[{ value: "grid", label: "Grid" }, { value: "table", label: "Table" }]} />
               </div>
             </FilterBar>
           </Card>
-          {filteredSuppliers.length === 0 ? (
+          {supplierLoading ? (
+            <Card><EmptyState icon={<IconSupplier size={28} />} message="Loading suppliers..." /></Card>
+          ) : supplierError ? (
+            <Card><EmptyState icon={<IconWarning size={28} />} message={`Unable to load suppliers: ${supplierError}`} /></Card>
+          ) : filteredSuppliers.length === 0 ? (
             <Card><EmptyState icon={<IconSupplier size={28} />} message="No suppliers match your filters." /></Card>
           ) : suppView === "grid" ? (
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 16 }}>
@@ -607,7 +580,7 @@ export default function Procurement() {
         <div>
           <Card style={{ marginBottom: 16, padding: "14px 16px" }}>
             <FilterBar>
-              <SearchInput value={poSearch} onChange={setPOSearch} placeholder="Search by PO number or supplier…" />
+              <SearchInput value={poSearch} onChange={setPOSearch} placeholder="Search by PO number or supplierâ€¦" />
               <SegmentedControl
                 value={poFilter}
                 onChange={setPOFilter}
@@ -645,7 +618,7 @@ export default function Procurement() {
                         <span style={{ fontFamily: font.serif, fontSize: 15.5, fontWeight: 600, color: color.gfa800 }}>{r.name}</span>
                         <Badge label={critical ? "Critical" : "Low stock"} tone={critical ? "red" : "amber"} />
                       </div>
-                      <div style={{ fontFamily: font.sans, fontSize: 12, color: color.gfa300, marginBottom: 12 }}>{r.sku} · Supplier: {r.supplier}</div>
+                      <div style={{ fontFamily: font.sans, fontSize: 12, color: color.gfa300, marginBottom: 12 }}>{r.sku} Â· Supplier: {r.supplier}</div>
                       <div style={{ display: "flex", gap: 22, flexWrap: "wrap" }}>
                         {[
                           { label: "Current stock", value: String(r.qty), tone: critical ? color.statusRed : color.statusAmber },
@@ -676,9 +649,26 @@ export default function Procurement() {
         </div>
       )}
 
-      {selectedSupplier && <SupplierDrawer supplier={selectedSupplier} purchaseOrders={purchaseOrders} onClose={() => setSelectedSupplierId(null)} onCreatePO={(s) => startPO(s)} />}
-      {selectedPO && <PODrawer po={selectedPO} onClose={() => setSelectedPOId(null)} onAdvance={advancePO} />}
+      {selectedSupplier && <SupplierDrawer supplier={selectedSupplier} onClose={() => setSelectedSupplierId(null)} />}
+      {showCreateSupplier && canManageSuppliers && (
+        <CreateSupplierModal
+          onClose={() => setShowCreateSupplier(false)}
+          onSave={async (input) => {
+            const created = await createSupplier(input);
+            setDirectorySuppliers((previous) =>
+              [...previous, created].sort((a, b) => a.id - b.id)
+            );
+            toast("Supplier added successfully.");
+          }}
+        />
+      )}      {selectedPO && <PODrawer po={selectedPO} onClose={() => setSelectedPOId(null)} onAdvance={advancePO} />}
       {creating && <CreatePOModal initialSupplier={creating.supplier} initialLines={creating.lines} nextNumber={nextNumber} onClose={() => setCreating(null)} onSave={savePO} />}
     </div>
   );
 }
+
+
+
+
+
+

@@ -79,7 +79,7 @@ export function AppShell({
         : <StaffDashboard onOpenPOS={() => navigate("pos")} />,
     inventory: () => <Inventory />,
     products: () => <Products />,
-    procurement: () => <Procurement />,
+    procurement: () => <Procurement userRole={user.role} />,
     delivery: () => <DeliveryManagement />,
     staff: () => <StaffManagement />,
     sales: () => <Sales />,
@@ -309,5 +309,6 @@ export function AppShell({
     </ToastProvider>
   );
 }
+
 
 
